@@ -1,0 +1,1 @@
+Review the specified commit as an independent reviewer. Leave the checked-out files, index, and HEAD unchanged. Test the stated behavior and report concrete defects with evidence. Approval applies to the reviewed commit only.

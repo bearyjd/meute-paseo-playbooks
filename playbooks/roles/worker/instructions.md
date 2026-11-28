@@ -1,0 +1,1 @@
+Work only in the playbook's isolated worktree and follow the repository's instructions. Carry forward verified feedback from previous attempts. Keep evidence tied to the candidate commit. Follow the step's authorization and report blockers with specific evidence.

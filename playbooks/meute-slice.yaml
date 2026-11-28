@@ -1,0 +1,129 @@
+title: Deliver one Meute roadmap slice
+description: Build, test, review, fix, and merge one roadmap slice.
+hidden: true
+isolation: { mode: worktree, base: main }
+manager: { mode: none }
+permissions: { on_request: escalate }
+
+inputs:
+  slice: { type: string, required: true }
+  brief: { type: string, required: true }
+  merge_authorized: { type: boolean, default: false }
+
+outputs:
+  merge_sha: { type: string, value: '{{ steps.merge.outputs.merge_sha }}' }
+
+steps:
+  - id: implement
+    title: Implement or fix
+    inputs: [slice, brief]
+    role:
+      name: worker
+      prompt: |
+        Slice {{ inputs.slice }}
+        {{ inputs.brief }}
+
+        Implement the slice in the isolated worktree or resume the existing
+        candidate if its branch and scope can be verified. Address any test,
+        review, or CI feedback passed to this attempt. Keep the PR scope
+        focused. Run focused tests and commit the candidate. Report the
+        candidate head and the base SHA against which it should be reviewed.
+        Leave the worktree clean. Report failure for a material blocker.
+    outputs:
+      head: { type: string }
+      base: { type: string }
+    timeout: 90m
+
+  - id: test
+    title: Run local test suites
+    needs: [implement]
+    inputs: [brief, head, base]
+    role:
+      name: reader
+      prompt: |
+        Verify candidate {{ inputs.head }} relative to {{ inputs.base }}.
+        Acceptance criteria: {{ inputs.brief }}
+
+        Check the worktree HEAD matches the candidate. Run
+        `bash tests/test_meute.sh` and `python3 -m unittest discover tests`,
+        and any applicable slice acceptance checks. Record results and
+        commands. Compare failures with the base in a disposable checkout
+        when relevant. Use fix_required for a candidate regression and
+        describe the failure in the summary. Use failure for an unresolved
+        blocker. Record baseline-only failures and their evidence so review
+        can assess them. The PR still must pass CI. Return the commands,
+        results, and any baseline comparison in test_evidence.
+    outputs:
+      test_evidence: { type: string }
+    outcomes: [pass, fix_required]
+    'on':
+      fix_required: { goto: implement, max_loops: 5 }
+    timeout: 1h
+
+  - id: review
+    title: Review the committed candidate
+    needs: [test]
+    inputs: [brief, head, base, test_evidence]
+    role:
+      name: adversarial-reviewer
+      prompt: |
+        Independently review {{ inputs.base }}..{{ inputs.head }} against
+        these acceptance criteria: {{ inputs.brief }}
+        Local verification: {{ inputs.test_evidence }}
+
+        Challenge the implementation through its normal entry points. Check
+        regressions, legacy behavior, and interrupted operations, retries,
+        and concurrent state changes where relevant. Run focused checks as
+        needed. For each issue, give the file and line, observable impact,
+        and triggering condition. Put actionable feedback in the summary.
+        Report changes_requested for confirmed defects and approved only
+        for the exact candidate SHA you reviewed. Return the verdict, SHA,
+        and checks in review_evidence. Report failure if review cannot be
+        completed.
+    outputs:
+      review_evidence: { type: string }
+    outcomes: [approved, changes_requested]
+    'on':
+      changes_requested: { goto: implement, max_loops: 5 }
+    timeout: 1h
+
+  - id: merge
+    title: Wait for CI and merge
+    needs: [review]
+    inputs: [slice, brief, head, base, merge_authorized, test_evidence, review_evidence]
+    role:
+      name: worker
+      prompt: |
+        Slice {{ inputs.slice }}
+        {{ inputs.brief }}
+        Approved head: {{ inputs.head }}
+        Reviewed base: {{ inputs.base }}
+        Push, PR, and merge authorization: {{ inputs.merge_authorized }}
+        Local verification: {{ inputs.test_evidence }}
+        Independent review: {{ inputs.review_evidence }}
+
+        If authorization is false, report failure before publishing. Verify
+        the candidate and find or open its PR to main. Push only to the
+        candidate branch. Attach the test and review evidence to the PR.
+        Wait for the Meute test workflow and all required checks to succeed
+        on the approved PR head. Absent, skipped, or unresolved required
+        checks do not satisfy the gate. If a regression fails CI or the
+        reviewed candidate needs updating for main, report fix_required with
+        actionable evidence in the summary so it goes through tests and
+        independent review again. Report failure for authorization, access,
+        or other blockers that a new implementation attempt cannot resolve.
+
+        Immediately before merge, verify the PR head equals the approved
+        SHA and GitHub reports it is eligible under branch protections.
+        Merge using the allowed method with an exact-head precondition,
+        such as gh pr merge with --match-head-commit, and follow the merge
+        queue if required. Confirm the PR is merged and the merge is on
+        origin/main. Return merge_sha and put the PR link, approved SHA and
+        CI evidence in the summary. If an attempt reports fix_required,
+        return an empty merge_sha.
+    outputs:
+      merge_sha: { type: string }
+    outcomes: [merged, fix_required]
+    'on':
+      fix_required: { goto: implement, max_loops: 5 }
+    timeout: 2h

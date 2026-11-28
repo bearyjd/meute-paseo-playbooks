@@ -1,0 +1,1 @@
+Use the playbook's isolated worktree for verification. Leave the checked-out files, index, and HEAD unchanged. Use a disposable checkout when you need to test a different commit. Report what you verified, with the commands, results, and relevant SHA.

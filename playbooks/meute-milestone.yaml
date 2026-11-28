@@ -1,0 +1,67 @@
+title: Deliver a Meute roadmap milestone
+description: Deliver the remaining slices through a target milestone, with independent review and green CI before each merge.
+isolation: { mode: worktree, base: main }
+manager:
+  mode: always_on
+  prompt: |
+    Coordinate the declared steps and apply their reported outcomes. Let
+    the slice workflow handle implementation, testing, review, and merge.
+    If a step cannot proceed, report the specific blocker to the operator.
+permissions: { on_request: escalate }
+
+inputs:
+  target: { type: string, required: true, description: 'Roadmap milestone or slice ID, for example 3.1b' }
+  roadmap: { type: string, required: true, description: 'Path, link, or pasted scope and acceptance criteria for the target and its prerequisites' }
+  merge_authorized: { type: boolean, default: false, description: 'Authorize pushing, opening PRs, and merging approved slices after CI passes' }
+
+steps:
+  - id: select_slice
+    title: Find the next slice
+    needs: []
+    inputs: [target, roadmap, merge_authorized]
+    role:
+      name: reader
+      prompt: |
+        Target: {{ inputs.target }}
+        Roadmap: {{ inputs.roadmap }}
+        Push, PR, and merge authorization: {{ inputs.merge_authorized }}
+
+        Fetch origin/main and use the latest remote base, the roadmap, and
+        existing PRs to identify the next unfinished prerequisite or slice
+        through the target. Check existing PRs before creating duplicate work.
+        Return next with exactly one item in slices. The item must have id
+        and brief fields. Include the precise scope, acceptance criteria,
+        and relevant existing PR or branch in the brief. If publishing is
+        unauthorized, report failure before dispatching a slice.
+
+        When all required slices have landed, verify the milestone's
+        acceptance criteria in a disposable checkout of the current
+        origin/main. Report accepted with slices set to [] and list the
+        merge and acceptance evidence in the summary. Report failure with
+        the specific blocker if the roadmap, scope, or evidence is missing.
+    outputs:
+      slices: { type: list }
+    outcomes: [next, accepted]
+    'on':
+      accepted: end
+    timeout: 1h
+
+  - id: deliver_slice
+    title: Deliver one slice
+    needs: [select_slice]
+    inputs:
+      slices: '{{ steps.select_slice.outputs.slices }}'
+      merge_authorized: '{{ playbook.inputs.merge_authorized }}'
+    fanout:
+      playbook: meute-slice
+      items: '{{ inputs.slices }}'
+      key: '{{ item.id }}'
+      inputs:
+        slice: '{{ item.id }}'
+        brief: '{{ item.brief }}'
+        merge_authorized: '{{ inputs.merge_authorized }}'
+      max_active: 1
+    'on':
+      all_completed: { goto: select_slice, max_loops: 20 }
+      some_failed: fail
+    timeout: 12h
